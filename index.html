@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard Chart Pertamaku</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body { font-family: sans-serif; background: #F0F9FF; padding: 20px; }
+    h1   { color: #1E3A5F; text-align: center; }
+
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px;
+            margin: 20px auto 0; max-width: 1100px; }
+
+    .card { background: white; border-radius: 12px; padding: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            min-width: 0; }
+
+    /* Kartu yang selebar 2 kolom */
+    .full { grid-column: 1 / -1; }
+
+    /* Kartu ringkasan (KPI) */
+    .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;
+               margin: 20px auto 0; max-width: 1100px; }
+    .kpi { background: white; border-radius: 12px; padding: 16px 20px;
+           box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-left: 6px solid #EF4444; }
+    .kpi:nth-child(2) { border-left-color: #F97316; }
+    .kpi:nth-child(3) { border-left-color: #14B8A6; }
+    .kpi-label { font-size: 14px; color: #64748B; margin: 0; }
+    .kpi-value { font-size: 28px; font-weight: bold; color: #1E3A5F; margin: 6px 0 0; }
+
+    /* Pie di tengah */
+    .card-pie h3 { text-align: center; }
+    .pie-wrap { max-width: 380px; margin: 0 auto; }
+
+    /* Responsif: di layar kecil (HP), semua tersusun satu kolom */
+    @media (max-width: 700px) {
+      .grid, .kpi-row { grid-template-columns: 1fr; }
+    }
+  </style>
+  <!-- Chart.js dari CDN — tidak perlu install apa pun! -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <h1>Dashboard Penjualan Toko Ku</h1>
+
+  <!-- Kartu ringkasan: isinya diisi otomatis oleh JavaScript -->
+  <div class="kpi-row">
+    <div class="kpi">
+      <p class="kpi-label">Total Penjualan</p>
+      <p class="kpi-value" id="kpiTotal">-</p>
+    </div>
+    <div class="kpi">
+      <p class="kpi-label">Rata-rata Pengunjung / Bulan</p>
+      <p class="kpi-value" id="kpiRata">-</p>
+    </div>
+    <div class="kpi">
+      <p class="kpi-label">Bulan Terbaik</p>
+      <p class="kpi-value" id="kpiBulan">-</p>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Penjualan Bulanan (Bar)</h3>
+      <canvas id="barChart"></canvas>
+    </div>
+    <div class="card">
+      <h3>Tren Pengunjung (Line)</h3>
+      <canvas id="lineChart"></canvas>
+    </div>
+    <div class="card full">
+      <h3>Penjualan vs Pengunjung (Bar + Line)</h3>
+      <canvas id="comboChart"></canvas>
+    </div>
+    <div class="card full card-pie">
+      <h3>Kategori Produk (Pie)</h3>
+      <div class="pie-wrap">
+        <canvas id="pieChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Data dummy
+    const bulan = ['Jan','Feb','Mar','Apr','Mei','Jun'];
+    const penjualan = [85, 110, 95, 140, 125, 170];
+    const pengunjung = [600, 900, 750, 1100, 980, 1300];
+
+    // 0. KARTU RINGKASAN — dihitung otomatis dari data
+    const totalPenjualan = penjualan.reduce((a, b) => a + b, 0);
+    const rataPengunjung = Math.round(
+      pengunjung.reduce((a, b) => a + b, 0) / pengunjung.length
+    );
+    const indeksTerbaik = penjualan.indexOf(Math.max(...penjualan));
+
+    document.getElementById('kpiTotal').textContent  = totalPenjualan + ' juta';
+    document.getElementById('kpiRata').textContent   = rataPengunjung;
+    document.getElementById('kpiBulan').textContent  = bulan[indeksTerbaik];
+
+    // Fungsi bantu: menggambar kotak dengan sudut membulat
+    function kotakBulat(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y,     x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x,     y + h, r);
+      ctx.arcTo(x,     y + h, x,     y,     r);
+      ctx.arcTo(x,     y,     x + w, y,     r);
+      ctx.closePath();
+    }
+
+    // PLUGIN 1: Penanda titik tertinggi (hijau) dan terendah (merah)
+    // Plugin = kode tambahan kecil yang ikut menggambar di atas chart.
+    const penandaMinMax = {
+      id: 'penandaMinMax',
+      afterDatasetsDraw(chart, args, opsi) {
+        const ctx = chart.ctx;
+        const area = chart.chartArea;
+        const data = chart.data.datasets[0].data;
+        const titik = chart.getDatasetMeta(0).data;
+        const satuan = opsi.satuan || '';
+        const posisiMin = opsi.posisiMin || 'atas';   // 'atas' atau 'bawah'
+        const max = Math.max(...data);
+        const min = Math.min(...data);
+
+        data.forEach((nilai, i) => {
+          if (nilai !== max && nilai !== min) return;   // hanya max & min
+          const adalahMax = nilai === max;
+          const warna = adalahMax ? '#16A34A' : '#DC2626';
+          const teks = (adalahMax ? '▲ ' : '▼ ') + nilai + satuan;
+          const x = titik[i].x;
+          const y = titik[i].y;
+
+          ctx.save();
+          ctx.font = 'bold 12px sans-serif';
+          const lebar = ctx.measureText(teks).width + 14;
+          const tinggi = 22;
+
+          // lingkaran penanda di titik
+          ctx.beginPath();
+          ctx.arc(x, y, 6, 0, Math.PI * 2);
+          ctx.fillStyle = warna;
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'white';
+          ctx.stroke();
+
+          // posisi kotak label: di atas titik, atau di bawah (khusus titik terendah)
+          const dibawah = !adalahMax && posisiMin === 'bawah';
+          const yKotak = dibawah ? y + 12 : y - 12 - tinggi;
+          let xKotak = x - lebar / 2;
+          // jaga agar kotak tidak keluar dari area chart (kiri/kanan)
+          xKotak = Math.max(xKotak, area.left);
+          xKotak = Math.min(xKotak, area.right - lebar);
+
+          // kotak berwarna + teks putih
+          kotakBulat(ctx, xKotak, yKotak, lebar, tinggi, 6);
+          ctx.fillStyle = warna;
+          ctx.fill();
+          ctx.fillStyle = 'white';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(teks, xKotak + lebar / 2, yKotak + tinggi / 2);
+          ctx.restore();
+        });
+      }
+    };
+
+    // PLUGIN 2: Persentase di dalam tiap irisan pie
+    const persenPie = {
+      id: 'persenPie',
+      afterDatasetsDraw(chart) {
+        const ctx = chart.ctx;
+        const data = chart.data.datasets[0].data;
+        const total = data.reduce((a, b) => a + b, 0);
+
+        chart.getDatasetMeta(0).data.forEach((irisan, i) => {
+          const persen = Math.round(data[i] / total * 1000) / 10;  // 1 desimal
+          const pusat = irisan.getCenterPoint();
+
+          ctx.save();
+          ctx.font = 'bold 16px sans-serif';
+          ctx.fillStyle = 'white';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(persen + '%', pusat.x, pusat.y);
+          ctx.restore();
+        });
+      }
+    };
+
+    // 1. BAR CHART
+    new Chart(document.getElementById('barChart'), {
+      type: 'bar',
+      data: { labels: bulan,
+              datasets: [{ label: 'Penjualan (juta)',
+                           data: penjualan,
+                           backgroundColor: '#EF4444' }] },
+      options: {
+        responsive: true,
+        layout: { padding: { top: 20 } },   // ruang untuk label
+        plugins: {
+          title: { display: true, text: 'Penjualan Bulanan Semester 1' },
+          penandaMinMax: { satuan: ' juta', posisiMin: 'atas' }
+        }
+      },
+      plugins: [penandaMinMax]
+    });
+
+    // 2. LINE CHART
+    new Chart(document.getElementById('lineChart'), {
+      type: 'line',
+      data: { labels: bulan,
+              datasets: [{ label: 'Pengunjung',
+                           data: pengunjung,
+                           borderColor: '#F97316',
+                           backgroundColor: 'rgba(249, 115, 22, 0.2)',
+                           tension: 0.4, fill: true }] },
+      options: {
+        responsive: true,
+        scales: {
+          // grace = tambahan ruang kosong di atas & bawah sumbu Y
+          // supaya label titik tertinggi/terendah punya tempat sendiri
+          y: { grace: '25%' }
+        },
+        plugins: {
+          title: { display: true, text: 'Tren Pengunjung Toko' },
+          penandaMinMax: { satuan: ' orang', posisiMin: 'bawah' }
+        }
+      },
+      plugins: [penandaMinMax]
+    });
+
+    // 3. CHART GABUNGAN (Bar + Line, dua sumbu Y)
+    new Chart(document.getElementById('comboChart'), {
+      type: 'bar',
+      data: {
+        labels: bulan,
+        datasets: [
+          { type: 'bar',  label: 'Penjualan (juta)',
+            data: penjualan, backgroundColor: '#EF4444',
+            yAxisID: 'yPenjualan' },
+          { type: 'line', label: 'Pengunjung',
+            data: pengunjung, borderColor: '#6366F1',
+            backgroundColor: '#6366F1', tension: 0.4,
+            yAxisID: 'yPengunjung' }
+        ]
+      },
+      options: {
+        responsive: true,
+        plugins: { title: { display: true, text: 'Apakah Pengunjung Naik Diikuti Penjualan?' } },
+        scales: {
+          yPenjualan:  { position: 'left',  title: { display: true, text: 'Penjualan (juta)' } },
+          yPengunjung: { position: 'right', title: { display: true, text: 'Pengunjung' },
+                         grid: { drawOnChartArea: false } }
+        }
+      }
+    });
+
+    // 4. PIE CHART
+    new Chart(document.getElementById('pieChart'), {
+      type: 'pie',
+      data: { labels: ['Elektronik','Fashion','Makanan','Lainnya'],
+              datasets: [{ data: [30, 35, 25, 10],
+                           backgroundColor:
+                             ['#EF4444','#F97316','#14B8A6','#6366F1'] }] },
+      options: {
+        responsive: true,
+        plugins: { title: { display: true, text: 'Persentase Kategori Produk' } }
+      },
+      plugins: [persenPie]
+    });
+  </script>
+</body>
+</html>
